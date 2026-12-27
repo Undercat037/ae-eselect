@@ -3,7 +3,7 @@
 
 # ae-eselect — an eselect module for aura-emerge
 
-[![AE_Site](https://img.shields.io/badge/AE_Site-333333?style=flat-square&logo=bookstack&logoColor=FFFFFF)](https://undercat037.github.io/aura-emerge/)
+[![AE_Site](https://img.shields.io/badge/AE_Site-333333?style=flat-square&logo=bookstack&logoColor=FFFFFF)](https://undercat037.github.io/ae-eselect/)
 [![GitHub](https://img.shields.io/badge/GitHub-333333?style=flat-square&logo=github&logoColor=FFFFFF)](https://github.com/Undercat037/ae-eselect)
 [![GitLab](https://img.shields.io/badge/GitLab-333333?style=flat-square&logo=gitlab&logoColor=FC6D26)](https://gitlab.com/Undercat037/ae-eselect)
 
@@ -141,7 +141,7 @@ eselect <module> <action> --help    # man eselect-<module>-<action>
 
 ### profile
 
-A profile is a leaf directory of the `/var/db/portage/profiles` tree that contains `packages`, `package.profile`, `package.mask`, `make.defaults` or `parent`.
+A selectable profile is a directory of the `/var/db/portage/profiles` tree that contains `packages`, `package.profile`, `package.mask`, `make.defaults` or `parent` - even when specialized subdirs hang below it. `layers/` subdirs are shared components, not selectable: they are excluded from the list at any depth.
 
 `set` takes a number from `list`, an absolute path or a path relative to the tree. The link is written as a relative one and replaced atomically.
 
