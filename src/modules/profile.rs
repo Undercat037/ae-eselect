@@ -13,6 +13,12 @@ use crate::util::fs::{ensure_dir, relative_from};
 use crate::util::root::{confirm, require_root};
 
 /// Leaf profiles: (root, relative path from that root).
+///
+/// Same semantics as `emerge --list-profiles`: every dir with profile
+/// files is listed - even when specialized subdirs hang below it (e.g.
+/// `desktop/` with `desktop/wm/...` below). `layers/` holds shared
+/// DE/GPU components, not selectable configurations: excluded at any
+/// depth (still usable as a parent, and by explicit path).
 pub fn list_profiles() -> Vec<(String, String)> {
     let mut out = Vec::new();
     let root = PROFILE_ROOT;
@@ -22,19 +28,22 @@ pub fn list_profiles() -> Vec<(String, String)> {
     }
     let mut q = VecDeque::from([root_p.to_path_buf()]);
     while let Some(dir) = q.pop_front() {
-        let kids = subdirs(&dir);
-        if kids.is_empty() {
-            if has_profile_files(&dir) {
-                if let Ok(rel) = dir.strip_prefix(root_p) {
-                    let s = rel.display().to_string();
-                    if !s.is_empty() {
-                        out.push((root.to_string(), s));
-                    }
+        let kids: Vec<PathBuf> = subdirs(&dir)
+            .into_iter()
+            .filter(|k| {
+                // `layers/` is not selectable, at any depth.
+                !k.file_name().map(|n| n == "layers").unwrap_or(false)
+            })
+            .collect();
+        if has_profile_files(&dir) {
+            if let Ok(rel) = dir.strip_prefix(root_p) {
+                let s = rel.display().to_string();
+                if !s.is_empty() {
+                    out.push((root.to_string(), s));
                 }
             }
-        } else {
-            q.extend(kids);
         }
+        q.extend(kids);
     }
     out.sort();
     out.dedup();
@@ -113,7 +122,6 @@ pub fn cmd_show() {
 }
 
 pub fn cmd_set(spec: &str) -> Result<()> {
-    require_root("eselect profile set")?;
     let target = resolve_spec(spec)?;
     if !target.is_dir() {
         bail!("not a profile directory: {}", target.display());
@@ -124,6 +132,31 @@ pub fn cmd_set(spec: &str) -> Result<()> {
             target.display()
         );
     }
+
+    // The init-aware switch lives in aura-emerge (`emerge --set-profile`):
+    // when the target profile runs another INIT=, the old init stack has
+    // to be removed before the new one is installed and services/sockets
+    // have to migrate. Delegate instead of just swapping the symlink.
+    let current_leaf = paths::make_profile_target()
+        .and_then(|p| std::fs::canonicalize(&p).ok());
+    let cur = current_leaf.as_deref().and_then(profile_init);
+    let new = profile_init(&target);
+    if let (Some(cur), Some(new)) = (cur, new)
+        && !cur.eq_ignore_ascii_case(&new)
+    {
+        out::write_warning_msg(&format!(
+            "init change {} -> {}: delegating to emerge --set-profile (service migration)",
+            cur, new
+        ));
+        let st = std::process::Command::new("emerge")
+            .arg("--set-profile")
+            .arg(spec)
+            .status()
+            .map_err(|e| anyhow::anyhow!("cannot run emerge --set-profile: {e}"))?;
+        std::process::exit(st.code().unwrap_or(1));
+    }
+
+    require_root("eselect profile set")?;
 
     let link_path = Path::new(MAKE_PROFILE);
     let parent = link_path.parent().unwrap_or(Path::new(paths::PORTAGE_DIR));
@@ -193,6 +226,30 @@ fn resolve_spec(spec: &str) -> Result<PathBuf> {
         return Ok(std::fs::canonicalize(&cand).unwrap_or(cand));
     }
     bail!("Target \"{}\" doesn't appear to be valid!", spec)
+}
+
+/// `INIT=` of a profile chain (later profiles override parents).
+/// `None` when the profile carries no INIT at all.
+fn profile_init(leaf: &Path) -> Option<String> {
+    let chain = expand_parents(leaf).ok()?;
+    let mut init = None;
+    for dir in chain {
+        let Ok(text) = std::fs::read_to_string(dir.join("make.defaults")) else {
+            continue;
+        };
+        for line in text.lines() {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            if let Some((k, v)) = t.split_once('=')
+                && k.trim() == "INIT"
+            {
+                init = Some(v.trim().trim_matches('"').to_string());
+            }
+        }
+    }
+    init
 }
 
 #[allow(dead_code)]
